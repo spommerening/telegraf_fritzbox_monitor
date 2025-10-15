@@ -1,0 +1,228 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telegraf-fritzbox-config
+  namespace: monitoring
+data:
+  telegraf.conf: |
+    # Telegraf Configuration for FritzBox Monitoring with InfluxDB v2
+
+    # Global tags can be specified here in key="value" format.
+    [global_tags]
+      environment = "production"
+      location = "home"
+      cluster = "k3s"
+
+    # Configuration for telegraf agent
+    [agent]
+      ## Default data collection interval for all inputs
+      interval = "60s"
+      ## Rounds collection interval to 'interval'
+      round_interval = true
+      
+      ## Telegraf will send metrics to outputs in batches of at most
+      ## metric_batch_size metrics.
+      metric_batch_size = 1000
+      
+      ## Maximum number of unwritten metrics per output.
+      metric_buffer_limit = 10000
+      
+      ## Collection jitter is used to jitter the collection by a random amount.
+      collection_jitter = "0s"
+      
+      ## Default flushing interval for all outputs.
+      flush_interval = "10s"
+      ## Jitter the flush interval by a random amount.
+      flush_jitter = "0s"
+      
+      ## Override default hostname, if empty use os.Hostname()
+      hostname = "telegraf-fritzbox"
+      ## If set to true, do no set the "host" tag in the telegraf agent.
+      omit_hostname = false
+
+    ###############################################################################
+    #                            OUTPUT PLUGINS                                  #
+    ###############################################################################
+
+    # Configuration for sending metrics to InfluxDB v2
+    [[outputs.influxdb_v2]]
+      ## The URLs of the InfluxDB cluster nodes.
+      urls = ["${INFLUX_URL}"]
+
+      ## Token for authentication.
+      token = "${INFLUX_TOKEN}"
+
+      ## Organization is the name of the organization you wish to write to.
+      organization = "${INFLUX_ORG}"
+
+      ## Destination bucket to write into.
+      bucket = "${INFLUX_BUCKET}"
+
+      ## Timeout for HTTP messages.
+      timeout = "5s"
+
+      ## Content-Encoding for write request body, can be set to "gzip" to
+      ## compress body or "identity" to apply no encoding.
+      content_encoding = "gzip"
+
+    ###############################################################################
+    #                            INPUT PLUGINS                                   #
+    ###############################################################################
+
+    # FritzBox monitoring via external Python script
+    [[inputs.exec]]
+      ## Commands array
+      commands = [
+        "python3 /opt/telegraf_fritzbox/telegraf_fritzbox.py -i ${FRITZBOX_IP:-192.168.178.1} -u ${FRITZBOX_USERNAME:-reader} -p ${FRITZBOX_PASSWORD}"
+      ]
+
+      ## Timeout for each command to complete.
+      timeout = "30s"
+
+      ## measurement name suffix (for separating different commands)
+      name_suffix = ""
+
+      ## Data format to consume.
+      data_format = "influx"
+
+      ## Set the interval for this input plugin
+      interval = "60s"
+
+    # Internal Telegraf metrics (optional - useful for monitoring)
+    [[inputs.internal]]
+      ## Collect metrics about the telegraf agent itself
+      collect_memstats = true
+      
+      ## Override the default measurement name
+      name_override = "telegraf_internal"
+      
+      ## Set the interval for internal metrics
+      interval = "300s"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: telegraf-fritzbox-secrets
+  namespace: monitoring
+type: Opaque
+stringData:
+  influx-token: "your-influxdb-token-here"
+  fritzbox-password: "<your-fritzbox-password-here>"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telegraf-fritzbox-custom-config
+  namespace: monitoring
+data:
+  config_custom.yaml: |
+    features:
+      # Disable phone call tracking to avoid SQLite dependency
+      enable_phone_call_tracking: False
+    
+    defaults:
+      # Use 'fritzbox' as bucket name for InfluxDB v2
+      influx_database: 'fritzbox'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: telegraf-fritzbox
+  namespace: monitoring
+  labels:
+    app: telegraf-fritzbox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: telegraf-fritzbox
+  template:
+    metadata:
+      labels:
+        app: telegraf-fritzbox
+    spec:
+      containers:
+      - name: telegraf-fritzbox
+        image: docker.wumato.de/telegraf-fritzbox:latest
+        imagePullPolicy: Always
+        env:
+        # InfluxDB v2 configuration
+        - name: INFLUX_URL
+          value: "http://influxdb.monitoring.svc.cluster.local:8086"  # Adjust to your InfluxDB service
+        - name: INFLUX_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: telegraf-fritzbox-secrets
+              key: influx-token
+        - name: INFLUX_ORG
+          value: "homelab"  # Replace with your organization
+        - name: INFLUX_BUCKET
+          value: "fritzbox"
+        # FritzBox configuration
+        - name: FRITZBOX_IP
+          value: "192.168.178.1"
+        - name: FRITZBOX_USERNAME
+          value: "reader"
+        - name: FRITZBOX_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: telegraf-fritzbox-secrets
+              key: fritzbox-password
+        ports:
+        - containerPort: 8125
+          protocol: UDP
+        - containerPort: 8092
+          protocol: UDP
+        - containerPort: 8094
+          protocol: TCP
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+        volumeMounts:
+        - name: telegraf-config
+          mountPath: /etc/telegraf/telegraf.conf
+          subPath: telegraf.conf
+          readOnly: true
+        - name: fritzbox-custom-config
+          mountPath: /opt/telegraf_fritzbox/config_custom.yaml
+          subPath: config_custom.yaml
+          readOnly: true
+        livenessProbe:
+          exec:
+            command:
+            - python3
+            - /opt/telegraf_fritzbox/telegraf_fritzbox.py
+            - --help
+          initialDelaySeconds: 30
+          periodSeconds: 60
+          timeoutSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - python3
+            - /opt/telegraf_fritzbox/telegraf_fritzbox.py
+            - --help
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+      volumes:
+      - name: telegraf-config
+        configMap:
+          name: telegraf-fritzbox-config
+      - name: fritzbox-custom-config
+        configMap:
+          name: telegraf-fritzbox-custom-config
+      restartPolicy: Always
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999

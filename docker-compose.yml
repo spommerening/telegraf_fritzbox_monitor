@@ -1,0 +1,52 @@
+version: '3.8'
+
+services:
+  telegraf-fritzbox:
+    build: .
+    container_name: telegraf-fritzbox
+    restart: unless-stopped
+    environment:
+      # InfluxDB v2 configuration
+      - INFLUX_URL=http://influxdb:8086
+      - INFLUX_TOKEN=your-influxdb-token
+      - INFLUX_ORG=your-org
+      - INFLUX_BUCKET=fritzbox
+      # FritzBox configuration (override via environment if needed)
+      - FRITZBOX_IP=192.168.178.1
+      - FRITZBOX_USERNAME=reader
+      - FRITZBOX_PASSWORD=${FRITZBOX_PASSWORD}  # Use environment variable for security
+    volumes:
+      # Persist SQLite database for phone call tracking
+      - telegraf_data:/var/lib/telegraf_fritzbox
+      # Optional: Override configuration
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+    networks:
+      - monitoring
+    depends_on:
+      - influxdb
+
+  # Example InfluxDB v2 service (optional for testing)
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: influxdb
+    restart: unless-stopped
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=password123
+      - DOCKER_INFLUXDB_INIT_ORG=homelab
+      - DOCKER_INFLUXDB_INIT_BUCKET=fritzbox
+    ports:
+      - "8086:8086"
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+    networks:
+      - monitoring
+
+volumes:
+  telegraf_data:
+  influxdb_data:
+
+networks:
+  monitoring:
+    driver: bridge

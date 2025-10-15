@@ -1,0 +1,48 @@
+# Git and version control
+.git
+.gitignore
+.gitattributes
+
+# Documentation
+README.md
+CHANGELOG.md
+docs/
+*.md
+
+# Development files
+.vscode/
+.idea/
+*.pyc
+__pycache__/
+.pytest_cache/
+.coverage
+.env
+.env.*
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Docker files (except Dockerfile)
+docker-compose.yml
+docker-compose.*.yml
+
+# Kubernetes files
+k8s-*.yaml
+docker-compose*.yaml
+docker-compose*.yml
+telegraf.conf
+
+# License and other non-essential files
+LICENSE
+.editorconfig
+
+# Grafana dashboards (not needed in container)
+*.json
+
+# Installation script (not needed in container)
+install.sh
+
+# Example configs
+config_custom.yaml
